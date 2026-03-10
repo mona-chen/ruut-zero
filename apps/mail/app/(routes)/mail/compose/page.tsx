@@ -7,16 +7,25 @@ import {
 } from '@/components/ui/dialog';
 import { CreateEmail } from '@/components/create/create-email';
 import { authProxy } from '@/lib/auth-proxy';
+import { getRedirectUrl } from '@/lib/navigation';
 import { useLoaderData } from 'react-router';
 import type { Route } from './+types/page';
 
 export async function clientLoader({ request }: Route.ClientLoaderArgs) {
-  const session = await authProxy.api.getSession({ headers: request.headers });
-  if (!session) return Response.redirect(`${import.meta.env.VITE_PUBLIC_APP_URL}/login`);
   const url = new URL(request.url);
+  const isEmbedMode = url.searchParams.get('embed') === 'true';
+
+  // In embed mode, bypass Better Auth completely
+  if (!isEmbedMode) {
+    const session = await authProxy.api.getSession({ headers: request.headers });
+    if (!session) return Response.redirect(getRedirectUrl('/login', url));
+  }
+
   if (url.searchParams.get('to')?.startsWith('mailto:')) {
     return Response.redirect(
-      `${import.meta.env.VITE_PUBLIC_APP_URL}/mail/compose/handle-mailto?mailto=${encodeURIComponent(url.searchParams.get('to') ?? '')}`,
+      getRedirectUrl('/mail/compose/handle-mailto', url, {
+        mailto: url.searchParams.get('to') ?? '',
+      }),
     );
   }
 

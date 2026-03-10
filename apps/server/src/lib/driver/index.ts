@@ -7,6 +7,7 @@ const supportedProviders = {
   google: GoogleMailManager,
   microsoft: OutlookMailManager,
   imap: IMAPMailManager,
+  mailcow: IMAPMailManager, // Alias for IMAP (backward compatibility)
 };
 
 export const createDriver = (
@@ -15,5 +16,5 @@ export const createDriver = (
 ): MailManager => {
   const Provider = supportedProviders[provider as keyof typeof supportedProviders];
   if (!Provider) throw new Error('Provider not supported');
-  return new Provider(config);
+  return new Provider(config) as any;
 };

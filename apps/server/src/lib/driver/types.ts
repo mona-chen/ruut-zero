@@ -120,7 +120,17 @@ export interface MailManager {
 }
 
 export interface IGetThreadsResponse {
-  threads: { id: string; historyId: string | null; $raw?: unknown }[];
+  threads: { 
+    id: string; 
+    historyId: string | null; 
+    $raw?: unknown;
+    // Frontend display properties
+    snippet?: string;
+    subject?: string;
+    sender?: { name?: string; email: string };
+    receivedOn?: string;
+    unread?: boolean;
+  }[];
   nextPageToken: string | null;
 }
 
@@ -130,6 +140,12 @@ export const IGetThreadsResponseSchema = z.object({
       id: z.string(),
       historyId: z.string().nullable(),
       $raw: z.unknown().optional(),
+      // Frontend display properties
+      snippet: z.string().optional(),
+      subject: z.string().optional(),
+      sender: z.object({ name: z.string().optional(), email: z.string() }).optional(),
+      receivedOn: z.string().optional(),
+      unread: z.boolean().optional(),
     }),
   ),
   nextPageToken: z.string().nullable(),

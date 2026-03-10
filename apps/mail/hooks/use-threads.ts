@@ -1,11 +1,9 @@
-import { backgroundQueueAtom, isThreadInBackgroundQueueAtom } from '@/store/backgroundQueue';
 import { useInfiniteQuery, useQuery, useMutation } from '@tanstack/react-query';
 import type { IGetThreadResponse } from '../../server/src/lib/driver/types';
 import { useSearchValue } from '@/hooks/use-search-value';
 import { useTRPC } from '@/providers/query-provider';
 import useSearchLabels from './use-labels-search';
 import { useSession } from '@/lib/auth-client';
-import { useAtom, useAtomValue } from 'jotai';
 import { useSettings } from './use-settings';
 import { useParams } from 'react-router';
 import { useTheme } from 'next-themes';
@@ -15,8 +13,6 @@ import { useMemo } from 'react';
 export const useThreads = () => {
   const { folder } = useParams<{ folder: string }>();
   const [searchValue] = useSearchValue();
-  const [backgroundQueue] = useAtom(backgroundQueueAtom);
-  const isInQueue = useAtomValue(isThreadInBackgroundQueueAtom);
   const trpc = useTRPC();
   const { labels } = useSearchLabels();
 
@@ -40,13 +36,20 @@ export const useThreads = () => {
   // Flatten threads from all pages and sort by receivedOn date (newest first)
 
   const threads = useMemo(() => {
+    console.log('[useThreads] threadsQuery.data:', threadsQuery.data);
+    console.log('[useThreads] threadsQuery.data?.pages:', threadsQuery.data?.pages);
+    if (threadsQuery.data?.pages) {
+      threadsQuery.data.pages.forEach((page, i) => {
+        console.log(`[useThreads] page ${i}:`, page);
+        console.log(`[useThreads] page ${i} threads:`, page.threads);
+      });
+    }
     return threadsQuery.data
       ? threadsQuery.data.pages
           .flatMap((e) => e.threads)
           .filter(Boolean)
-          .filter((e) => !isInQueue(`thread:${e.id}`))
       : [];
-  }, [threadsQuery.data, threadsQuery.dataUpdatedAt, isInQueue, backgroundQueue]);
+  }, [threadsQuery.data, threadsQuery.dataUpdatedAt]);
 
   const isEmpty = useMemo(() => threads.length === 0, [threads]);
   const isReachingEnd =
@@ -70,17 +73,24 @@ export const useThread = (threadId: string | null) => {
   const { data: settings } = useSettings();
   const { theme: systemTheme } = useTheme();
 
+  // Debug logging
+  console.log('[useThread] threadId:', threadId, '_threadId:', _threadId, 'id:', id);
+  console.log('[useThread] session:', session ? 'loaded' : 'null', 'userId:', session?.user?.id);
+  console.log('[useThread] enabled:', !!id);
+
   const threadQuery = useQuery(
     trpc.mail.get.queryOptions(
       {
         id: id!,
       },
       {
-        enabled: !!id && !!session?.user.id,
+        enabled: !!id, // Removed session check - bearer token handles auth
         staleTime: 1000 * 60 * 60, // 1 minute
       },
     ),
   );
+
+  console.log('[useThread] query status:', threadQuery.status, 'data:', threadQuery.data ? 'has data' : 'no data', 'isLoading:', threadQuery.isLoading);
 
   const { latestDraft, isGroupThread, finalData, latestMessage } = useMemo(() => {
     if (!threadQuery.data) {

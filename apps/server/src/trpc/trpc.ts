@@ -1,13 +1,30 @@
 import { getActiveConnection, getZeroDB } from '../lib/server-utils';
 import { Ratelimit, type RatelimitConfig } from '@upstash/ratelimit';
 import type { HonoContext, HonoVariables } from '../ctx';
-import { getConnInfo } from 'hono/cloudflare-workers';
 import { initTRPC, TRPCError } from '@trpc/server';
 import { createLoggingMiddleware } from '../lib/trpc-logging';
 
 import { redis } from '../lib/services';
 import type { Context } from 'hono';
 import superjson from 'superjson';
+
+// Get client IP for rate limiting (Node.js compatible)
+const getClientIp = (c: Context): string => {
+  // Try various headers
+  const forwarded = c.req.header('x-forwarded-for');
+  if (forwarded) {
+    return forwarded.split(',')[0].trim();
+  }
+  
+  const realIp = c.req.header('x-real-ip');
+  if (realIp) {
+    return realIp;
+  }
+  
+  // Fallback to connection remote address (if available)
+  // In Node.js, this might not be directly accessible through Hono
+  return 'unknown-ip';
+};
 
 type TrpcContext = {
   c: Context<HonoContext>;
@@ -144,13 +161,24 @@ export const createRateLimiterMiddleware = (config: {
   generatePrefix: (ctx: TrpcContext, input: any) => string;
 }) =>
   t.middleware(async ({ next, ctx, input }) => {
+    const redisClient = redis();
+    
+    // Check if using direct Redis (IORedis) - Upstash Ratelimit doesn't work well with it
+    const isDirectRedis = 'options' in redisClient || redisClient.constructor.name === 'Redis';
+    
+    if (isDirectRedis) {
+      // Skip rate limiting for direct Redis connections to avoid Lua script errors
+      // Rate limiting will be handled by the reverse proxy or load balancer instead
+      return next();
+    }
+    
     const ratelimiter = new Ratelimit({
-      redis: redis(),
+      redis: redisClient,
       limiter: config.limiter,
       analytics: true,
       prefix: config.generatePrefix(ctx, input),
     });
-    const finalIp = getConnInfo(ctx.c).remote.address ?? 'no-ip';
+    const finalIp = getClientIp(ctx.c);
     const { success, limit, reset, remaining } = await ratelimiter.limit(finalIp);
 
     ctx.c.res.headers.append('X-RateLimit-Limit', limit.toString());

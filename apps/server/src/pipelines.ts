@@ -17,13 +17,13 @@ import {
 } from './thread-workflow-utils/workflow-engine';
 import { getServiceAccount } from './lib/factories/google-subscription.factory';
 import { getThread, getZeroAgent } from './lib/server-utils';
-import { DurableObject } from 'cloudflare:workers';
 import { bulkDeleteKeys } from './lib/bulk-delete';
+import { redisService } from './services/redis';
 import { type gmail_v1 } from '@googleapis/gmail';
 import { Effect, Console, Logger } from 'effect';
 import { connection } from './db/schema';
 import { EProviders } from './types';
-import type { ZeroEnv } from './env';
+import { env } from './env';
 import { initTracing } from './lib/tracing';
 import { EPrompts } from './types';
 import { eq } from 'drizzle-orm';
@@ -129,10 +129,8 @@ export type WorkflowError =
   | ThreadWorkflowError
   | UnsupportedWorkflowError;
 
-export class WorkflowRunner extends DurableObject<ZeroEnv> {
-  constructor(state: DurableObjectState, env: ZeroEnv) {
-    super(state, env);
-  }
+export class WorkflowRunner {
+  constructor() {}
 
   /**
    * This function runs the main workflow. The main workflow is responsible for processing incoming messages from a Pub/Sub subscription and passing them to the appropriate pipeline.
@@ -170,7 +168,7 @@ export class WorkflowRunner extends DurableObject<ZeroEnv> {
       }
 
       const previousHistoryId = yield* Effect.tryPromise({
-        try: () => this.env.gmail_history_id.get(connectionId),
+        try: () => redisService.get(`gmail_history_id:${connectionId}`),
         catch: () => ({
           _tag: 'WorkflowCreationFailed' as const,
           error: 'Failed to get history ID',
@@ -232,14 +230,15 @@ export class WorkflowRunner extends DurableObject<ZeroEnv> {
       // Atomic lock acquisition to prevent race conditions
       const lockAcquired = yield* Effect.tryPromise({
         try: async () => {
-          const response = await this.env.gmail_processing_threads.put(
-            historyProcessingKey,
-            'true',
-            {
-              expirationTtl: 3600,
-            },
-          );
-          return response !== null; // null means key already existed
+          const key = `gmail_processing_threads:${historyProcessingKey}`;
+          // Check if key exists first
+          const exists = await redisService.get(key);
+          if (exists) {
+            return false;
+          }
+          // Use Redis SET with expiration
+          await redisService.set(key, 'true', 3600);
+          return true;
         },
         catch: (error) => ({ _tag: 'WorkflowCreationFailed' as const, error }),
       });
@@ -261,7 +260,7 @@ export class WorkflowRunner extends DurableObject<ZeroEnv> {
         historyProcessingKey,
       );
 
-      const { db, conn } = createDb(this.env.HYPERDRIVE.connectionString);
+      const { db, conn } = createDb(env.DATABASE_URL);
 
       const foundConnection = yield* Effect.tryPromise({
         try: async () => {
@@ -312,9 +311,10 @@ export class WorkflowRunner extends DurableObject<ZeroEnv> {
         });
 
         yield* Effect.tryPromise({
-          try: () => {
+          try: async () => {
             console.log('[ZERO_WORKFLOW] Updating next history ID:', nextHistoryId);
-            return this.env.gmail_history_id.put(connectionId.toString(), nextHistoryId.toString());
+            await redisService.set(`gmail_history_id:${connectionId.toString()}`, nextHistoryId.toString());
+            return true;
           },
           catch: (error) => ({ _tag: 'WorkflowCreationFailed' as const, error }),
         });
@@ -571,7 +571,7 @@ export class WorkflowRunner extends DurableObject<ZeroEnv> {
 
       if (providerId === EProviders.google) {
         yield* Console.log('[THREAD_WORKFLOW] Processing Google provider workflow');
-        const { db, conn } = createDb(this.env.HYPERDRIVE.connectionString);
+        const { db, conn } = createDb(env.DATABASE_URL);
 
         const foundConnection = yield* Effect.tryPromise({
           try: async () => {
@@ -624,7 +624,7 @@ export class WorkflowRunner extends DurableObject<ZeroEnv> {
           thread,
           foundConnection,
           results: new Map<string, unknown>(),
-          env: this.env,
+          env: env,
         };
 
         // Execute configured workflows using the workflow engine
@@ -729,7 +729,7 @@ export class WorkflowRunner extends DurableObject<ZeroEnv> {
 
       if (providerId === EProviders.google) {
         console.log('[THREAD_WORKFLOW] Processing Google provider workflow');
-        const { db, conn } = createDb(this.env.HYPERDRIVE.connectionString);
+        const { db, conn } = createDb(env.DATABASE_URL);
 
         let foundConnection;
         try {
@@ -783,7 +783,7 @@ export class WorkflowRunner extends DurableObject<ZeroEnv> {
           thread,
           foundConnection,
           results: new Map<string, unknown>(),
-          env: this.env,
+          env: env,
         };
 
         let workflowResults;

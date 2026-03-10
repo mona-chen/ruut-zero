@@ -4,6 +4,8 @@ import { z } from 'zod';
 export enum EProviders {
   'google' = 'google',
   'microsoft' = 'microsoft',
+  'mailcow' = 'mailcow',
+  'imap' = 'imap',
 }
 
 export interface ISubscribeBatch {

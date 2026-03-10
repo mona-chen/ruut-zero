@@ -42,14 +42,17 @@ export const createLoggingMiddleware = () => {
         const sessionId = c.var.sessionUser?.id || 'anonymous';
         const userId = c.var.sessionUser?.id;
 
-        // Initialize logging service
+        // Initialize logging service (optional - non-blocking)
         let loggingService: LoggingService | undefined;
         if (userId && c.env) {
             try {
                 loggingService = new LoggingService(c.env);
                 loggingService.initializeSession(sessionId, userId);
             } catch (error) {
-                console.error('Failed to initialize logging service:', error);
+                // Non-critical: Log as warning, don't block operations
+                console.warn('[TRPC] Logging service unavailable (non-blocking):', 
+                    error instanceof Error ? error.message : 'Unknown error');
+                loggingService = undefined;
             }
         }
 
@@ -156,7 +159,8 @@ export const createLoggingMiddleware = () => {
 
                 // Log using the new service which will immediately log to Datadog
                 loggingService.logCall(callData).catch((err) => {
-                    console.error('Failed to log TRPC call:', err);
+                    console.warn('⚠️  Failed to log TRPC call (non-critical):', 
+                        err instanceof Error ? err.message : 'Unknown error');
                 });
 
                 // Complete the trace after logging
@@ -227,7 +231,8 @@ export const createLoggingMiddleware = () => {
 
                 // Log using the new service which will immediately log to Datadog
                 loggingService.logCall(callData).catch((logErr) => {
-                    console.error('Failed to log TRPC error:', logErr);
+                    console.warn('⚠️  Failed to log TRPC error (non-critical):', 
+                        logErr instanceof Error ? logErr.message : 'Unknown error');
                 });
 
                 // Complete the trace after logging error

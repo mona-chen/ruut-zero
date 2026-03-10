@@ -9,30 +9,49 @@ export class DatadogService {
     private site: string;
 
     constructor(env?: ZeroEnv) {
-        // Runtime validation for required Datadog credentials
+        // Check if Datadog credentials are available
         if (!env?.DD_API_KEY || env.DD_API_KEY.trim() === '') {
-            throw new Error('DD_API_KEY environment variable is required and cannot be empty for Datadog service');
+            console.warn('[DatadogService] DD_API_KEY not configured - Datadog logging disabled (optional)');
+            this.apiInstance = null as any;
+            this.apiKey = '';
+            this.appKey = '';
+            this.site = 'datadoghq.com';
+            return;
         }
 
         if (!env?.DD_APP_KEY || env.DD_APP_KEY.trim() === '') {
-            throw new Error('DD_APP_KEY environment variable is required and cannot be empty for Datadog service');
+            console.warn('[DatadogService] DD_APP_KEY not configured - Datadog logging disabled (optional)');
+            this.apiInstance = null as any;
+            this.apiKey = env.DD_API_KEY || '';
+            this.appKey = '';
+            this.site = 'datadoghq.com';
+            return;
         }
 
-        const configuration = client.createConfiguration({
-            authMethods: {
-                apiKeyAuth: env.DD_API_KEY,
-                appKeyAuth: env.DD_APP_KEY,
-            },
-        });
+        try {
+            const configuration = client.createConfiguration({
+                authMethods: {
+                    apiKeyAuth: env.DD_API_KEY,
+                    appKeyAuth: env.DD_APP_KEY,
+                },
+            });
 
-        // Set the site for the configuration (defaults to datadoghq.com if not provided)
-        const ddSite = env?.DD_SITE || 'datadoghq.com';
-        configuration.setServerVariables({ site: ddSite });
+            // Set the site for the configuration (defaults to datadoghq.com if not provided)
+            const ddSite = env?.DD_SITE || 'datadoghq.com';
+            configuration.setServerVariables({ site: ddSite });
 
-        this.apiInstance = new v2.LogsApi(configuration);
-        this.apiKey = env.DD_API_KEY;
-        this.appKey = env.DD_APP_KEY;
-        this.site = ddSite;
+            this.apiInstance = new v2.LogsApi(configuration);
+            this.apiKey = env.DD_API_KEY;
+            this.appKey = env.DD_APP_KEY;
+            this.site = ddSite;
+        } catch (error) {
+            console.warn('[DatadogService] Failed to initialize Datadog client (optional):', 
+                error instanceof Error ? error.message : 'Unknown error');
+            this.apiInstance = null as any;
+            this.apiKey = env.DD_API_KEY || '';
+            this.appKey = env.DD_APP_KEY || '';
+            this.site = env?.DD_SITE || 'datadoghq.com';
+        }
     }
 
     private generateId(): string {
@@ -51,6 +70,11 @@ export class DatadogService {
     }
 
     async logSingleCall(sessionId: string, userId: string, log: TRPCCallLog): Promise<void> {
+        // Skip if Datadog is not configured
+        if (!this.apiInstance || !this.apiKey) {
+            return;
+        }
+
         // Skip logging-related procedures to avoid recursive logging
         if (this.isLoggingProcedure(log.procedure)) {
             return;

@@ -11,7 +11,7 @@ export const enableBrainFunction = async (connection: { id: string; providerId: 
     const subscriptionFactory = getSubscriptionFactory(connection.providerId);
     await subscriptionFactory.subscribe({ body: { connectionId: connection.id } });
   } catch (error) {
-    console.error(`Failed to enable brain function: ${error}`);
+    console.warn(`⚠️  Failed to enable brain function (non-critical): ${error}`);
     await resetConnection(connection.id);
   }
 };
@@ -23,7 +23,7 @@ export const disableBrainFunction = async (connection: { id: string; providerId:
       body: { connectionId: connection.id, providerId: connection.providerId },
     });
   } catch (error) {
-    console.error(`Failed to disable brain function: ${error}`);
+    console.warn(`⚠️  Failed to disable brain function (non-critical): ${error}`);
   }
 };
 

@@ -23,7 +23,8 @@ export const settingsRouter = router({
 
       const settingsRes = userSettingsSchema.safeParse(result.settings);
       if (!settingsRes.success) {
-        ctx.c.executionCtx.waitUntil(db.updateUserSettings(defaultUserSettings));
+        // Fire-and-forget background task
+        db.updateUserSettings(defaultUserSettings).catch(console.error);
         console.log('returning default settings');
         return { settings: defaultUserSettings };
       }

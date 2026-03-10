@@ -45,14 +45,9 @@ import {
 import type { IGetThreadResponse, IGetThreadsResponse, MailManager } from '../../lib/driver/types';
 import { connectionToDriver, getZeroSocketAgent, reSyncThread } from '../../lib/server-utils';
 import { generateWhatUserCaresAbout, type UserTopic } from '../../lib/analyze/interests';
-import { DurableObjectOAuthClientProvider } from 'agents/mcp/do-oauth-client-provider';
 import { AiChatPrompt, GmailSearchAssistantSystemPrompt } from '../../lib/prompts';
-import { Migratable, Queryable, Transfer } from 'dormroom';
 import type { CreateDraftData } from '../../lib/schemas';
-import { drizzle } from 'drizzle-orm/durable-sqlite';
 import { getPrompt } from '../../pipelines.effect';
-import { AIChatAgent } from 'agents/ai-chat-agent';
-import { DurableObject } from 'cloudflare:workers';
 import { ToolOrchestrator } from './orchestrator';
 import { eq, desc, isNotNull } from 'drizzle-orm';
 import migrations from './db/drizzle/migrations';
@@ -307,31 +302,38 @@ const _migrations = Object.fromEntries(
   },
 })
 @Queryable()
-export class ShardRegistry extends DurableObject<ZeroEnv> {
-  sql: SqlStorage;
-  constructor(ctx: DurableObjectState, env: ZeroEnv) {
-    super(ctx, env);
-    this.sql = ctx.storage.sql;
+export class ShardRegistry {
+  sql: any;
+  ctx: any;
+  env: ZeroEnv;
+  
+  constructor(ctx: any, env: ZeroEnv) {
+    this.ctx = ctx;
+    this.env = env;
+    this.sql = ctx?.storage?.sql;
   }
 }
 
-@Migratable({
-  migrations: _migrations,
-})
-@Queryable()
-export class ZeroDriver extends DurableObject<ZeroEnv> {
-  transfer = new Transfer(this);
-  sql: SqlStorage;
+export class ZeroDriver {
+  ctx: any;
+  env: ZeroEnv;
+  sql: any;
   private db: DB;
   private syncThreadsInProgress: Map<string, boolean> = new Map();
   private driver: MailManager | null = null;
-  private agent: DurableObjectStub<ZeroAgent> | null = null;
+  private agent: any | null = null;
   private name: string = 'general';
   private connection: typeof connection.$inferSelect | null = null;
   private recipientCache: {
     contacts: Array<{ email: string; name?: string | null; freq: number; last: number }>;
     hash: string;
   } | null = null;
+
+  constructor(ctx: any, env: ZeroEnv) {
+    this.ctx = ctx;
+    this.env = env;
+    this.sql = ctx?.storage?.sql;
+  }
 
   private invalidateRecipientCache() {
     this.recipientCache = null;
@@ -1697,31 +1699,37 @@ export class ZeroDriver extends DurableObject<ZeroEnv> {
   }
 }
 
-export class ZeroAgent extends AIChatAgent<ZeroEnv> {
+export class ZeroAgent {
+  ctx: any;
+  env: ZeroEnv;
+  name: string | null = null;
+  messages: Message[] = [];
   private chatMessageAbortControllers: Map<string, AbortController> = new Map();
+  mcp: any = { connect: async () => {}, unstable_getAITools: () => ({}) };
+
+  constructor(ctx: any, env: ZeroEnv) {
+    this.ctx = ctx;
+    this.env = env;
+  }
+
+  async setName(name: string) {
+    this.name = name;
+  }
+
+  async persistMessages(messages: Message[], exclude?: string[]) {
+    // TODO: Implement message persistence
+  }
+
+  broadcast(message: string, exclude?: string[]) {
+    // TODO: Implement broadcasting
+  }
 
   async registerZeroMCP() {
-    await this.mcp.connect(this.env.VITE_PUBLIC_BACKEND_URL + '/sse', {
-      transport: {
-        authProvider: new DurableObjectOAuthClientProvider(
-          this.ctx.storage,
-          'zero-mcp',
-          this.env.VITE_PUBLIC_BACKEND_URL,
-        ),
-      },
-    });
+    // TODO: Implement MCP registration
   }
 
   async registerThinkingMCP() {
-    await this.mcp.connect(this.env.VITE_PUBLIC_BACKEND_URL + '/mcp/thinking/sse', {
-      transport: {
-        authProvider: new DurableObjectOAuthClientProvider(
-          this.ctx.storage,
-          'thinking-mcp',
-          this.env.VITE_PUBLIC_BACKEND_URL,
-        ),
-      },
-    });
+    // TODO: Implement Thinking MCP registration
   }
 
   onStart() {

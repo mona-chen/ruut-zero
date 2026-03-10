@@ -13,6 +13,7 @@ const sanitizeCustomerBody = (body: any) => {
 
 type AutumnContext = {
   Variables: {
+    autumn?: Autumn;
     customerData: {
       customerId: string;
       customerData: {
@@ -38,16 +39,22 @@ export const autumnApi = new Hono<AutumnContext>()
             },
           },
     );
-    c.set('autumn', new Autumn({ secretKey: env.AUTUMN_SECRET_KEY }));
+    
+    // Only initialize Autumn if secret key is configured
+    if (env.AUTUMN_SECRET_KEY) {
+      c.set('autumn', new Autumn({ secretKey: env.AUTUMN_SECRET_KEY }));
+    }
+    
     await next();
   })
   .post('/customers', async (c) => {
     const { autumn, customerData } = c.var;
+    if (!autumn) return c.json({ error: 'Billing service not configured' }, 503);
     const body = await c.req.json();
     if (!customerData) return c.json({ error: 'No customer ID found' }, 401);
 
     return c.json(
-      await autumn!.customers
+      await autumn.customers
         .create({
           id: customerData.customerId,
           ...customerData.customerData,
@@ -58,12 +65,13 @@ export const autumnApi = new Hono<AutumnContext>()
   })
   .post('/attach', async (c) => {
     const { autumn, customerData } = c.var;
+    if (!autumn) return c.json({ error: 'Billing service not configured' }, 503);
     const body = await c.req.json();
     const sanitizedBody = sanitizeCustomerBody(body);
     if (!customerData) return c.json({ error: 'No customer ID found' }, 401);
 
     return c.json(
-      await autumn!
+      await autumn
         .attach({
           ...sanitizedBody,
           customer_id: customerData.customerId,
@@ -74,12 +82,13 @@ export const autumnApi = new Hono<AutumnContext>()
   })
   .post('/cancel', async (c) => {
     const { autumn, customerData } = c.var;
+    if (!autumn) return c.json({ error: 'Billing service not configured' }, 503);
     const body = await c.req.json();
     const sanitizedBody = sanitizeCustomerBody(body);
     if (!customerData) return c.json({ error: 'No customer ID found' }, 401);
 
     return c.json(
-      await autumn!
+      await autumn
         .cancel({
           ...sanitizedBody,
           customer_id: customerData.customerId,
@@ -89,12 +98,13 @@ export const autumnApi = new Hono<AutumnContext>()
   })
   .post('/check', async (c) => {
     const { autumn, customerData } = c.var;
+    if (!autumn) return c.json({ error: 'Billing service not configured' }, 503);
     const body = await c.req.json();
     const sanitizedBody = sanitizeCustomerBody(body);
     if (!customerData) return c.json({ error: 'No customer ID found' }, 401);
 
     return c.json(
-      await autumn!
+      await autumn
         .check({
           ...sanitizedBody,
           customer_id: customerData.customerId,
@@ -105,12 +115,13 @@ export const autumnApi = new Hono<AutumnContext>()
   })
   .post('/track', async (c) => {
     const { autumn, customerData } = c.var;
+    if (!autumn) return c.json({ error: 'Billing service not configured' }, 503);
     const body = await c.req.json();
     const sanitizedBody = sanitizeCustomerBody(body);
     if (!customerData) return c.json({ error: 'No customer ID found' }, 401);
 
     return c.json(
-      await autumn!
+      await autumn
         .track({
           ...sanitizedBody,
           customer_id: customerData.customerId,
@@ -121,22 +132,24 @@ export const autumnApi = new Hono<AutumnContext>()
   })
   .post('/billing_portal', async (c) => {
     const { autumn, customerData } = c.var;
+    if (!autumn) return c.json({ error: 'Billing service not configured' }, 503);
     const body = await c.req.json();
     if (!customerData) return c.json({ error: 'No customer ID found' }, 401);
 
     return c.json(
-      await autumn!.customers
+      await autumn.customers
         .billingPortal(customerData.customerId, body)
         .then((data) => data.data),
     );
   })
   .post('/openBillingPortal', async (c) => {
     const { autumn, customerData } = c.var;
+    if (!autumn) return c.json({ error: 'Billing service not configured' }, 503);
     const body = await c.req.json();
     if (!customerData) return c.json({ error: 'No customer ID found' }, 401);
 
     return c.json(
-      await autumn!.customers
+      await autumn.customers
         .billingPortal(customerData.customerId, {
           ...body,
           return_url: `${env.VITE_PUBLIC_APP_URL}`,
@@ -146,15 +159,17 @@ export const autumnApi = new Hono<AutumnContext>()
   })
   .post('/entities', async (c) => {
     const { autumn, customerData } = c.var;
+    if (!autumn) return c.json({ error: 'Billing service not configured' }, 503);
     const body = await c.req.json();
     if (!customerData) return c.json({ error: 'No customer ID found' }, 401);
 
     return c.json(
-      await autumn!.entities.create(customerData.customerId, body).then((data) => data.data),
+      await autumn.entities.create(customerData.customerId, body).then((data) => data.data),
     );
   })
   .get('/entities/:entityId', async (c) => {
     const { autumn, customerData } = c.var;
+    if (!autumn) return c.json({ error: 'Billing service not configured' }, 503);
     if (!customerData) return c.json({ error: 'No customer ID found' }, 401);
 
     const entityId = c.req.param('entityId');
@@ -171,13 +186,14 @@ export const autumnApi = new Hono<AutumnContext>()
     }
 
     return c.json(
-      await autumn!.entities
+      await autumn.entities
         .get(customerData.customerId, entityId, { expand })
         .then((data) => data.data),
     );
   })
   .delete('/entities/:entityId', async (c) => {
     const { autumn, customerData } = c.var;
+    if (!autumn) return c.json({ error: 'Billing service not configured' }, 503);
     if (!customerData) return c.json({ error: 'No customer ID found' }, 401);
 
     const entityId = c.req.param('entityId');
@@ -193,15 +209,16 @@ export const autumnApi = new Hono<AutumnContext>()
     }
 
     return c.json(
-      await autumn!.entities.delete(customerData.customerId, entityId).then((data) => data.data),
+      await autumn.entities.delete(customerData.customerId, entityId).then((data) => data.data),
     );
   })
   .get('/components/pricing_table', async (c) => {
     const { autumn, customerData } = c.var;
+    if (!autumn) return c.json({ error: 'Billing service not configured' }, 503);
 
     return c.json(
       await fetchPricingTable({
-        instance: autumn!,
+        instance: autumn,
         params: {
           customer_id: customerData?.customerId || undefined,
         },

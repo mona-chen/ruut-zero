@@ -20,24 +20,30 @@ import { composeEmail } from '../../trpc/routes/ai/compose';
 import { getCurrentDateContext } from '../../lib/prompts';
 import { connection } from '../../db/schema';
 import { FOLDERS } from '../../lib/utils';
-import { env } from 'cloudflare:workers';
+import { env } from '../../env';
 import { eq, and } from 'drizzle-orm';
-import { McpAgent } from 'agents/mcp';
 import { createDb } from '../../db';
 import z from 'zod';
 
-export class ZeroMCP extends McpAgent<typeof env, Record<string, unknown>, { userId: string }> {
+export class ZeroMCP {
   server = new McpServer({
     name: 'zero-mcp',
     version: '1.0.0',
     description: 'Zero MCP',
   });
+  
+  activeConnectionId: string | undefined;
+  props: { userId: string };
+  
+  constructor(props: { userId: string }) {
+    this.props = props;
+  }
 
   activeConnectionId: string | undefined;
 
   async init(): Promise<void> {
     if (!this.props.userId) return;
-    const { db, conn } = createDb(env.HYPERDRIVE.connectionString);
+    const { db, conn } = createDb(env.DATABASE_URL);
     const _connection = await db.query.connection.findFirst({
       where: eq(connection.userId, this.props.userId),
     });

@@ -7,6 +7,7 @@ export async function clientLoader() {
   const response = await fetch(import.meta.env.VITE_PUBLIC_BACKEND_URL + '/api/public/providers');
   const data = (await response.json()) as { allProviders: any[] };
 
+  console.log(data, "Providers")
   return {
     allProviders: data.allProviders,
     isProd,

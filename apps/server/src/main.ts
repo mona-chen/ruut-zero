@@ -47,6 +47,7 @@ import { env, type ZeroEnv } from './env';
 import type { HonoContext } from './ctx';
 import { createDb, type DB } from './db';
 import { createAuth } from './lib/auth';
+import { cache } from './lib/services';
 import { aiRouter } from './routes/ai';
 import { appRouter } from './trpc';
 import { cors } from 'hono/cors';
@@ -623,7 +624,10 @@ const api = new Hono<HonoContext>()
     const session = await auth.api.getSession({ headers: c.req.raw.headers });
     c.set('sessionUser', session?.user);
 
-    if (c.req.header('Authorization') && !session?.user) {
+    const authHeader = c.req.header('Authorization');
+    console.log(`[Auth Middleware] Authorization header present: ${!!authHeader}, Session user present: ${!!session?.user}`);
+    
+    if (authHeader && !session?.user) {
       // Start token verification span
       const tokenSpan = TraceContext.startSpan(traceId, 'token_verification', {
         tokenPresent: true,
@@ -631,7 +635,8 @@ const api = new Hono<HonoContext>()
         'auth.token_type': 'jwt'
       });
 
-      const token = c.req.header('Authorization')?.split(' ')[1];
+      const token = authHeader?.split(' ')[1];
+      console.log(`[Auth Middleware] Extracted token: ${token ? token.substring(0, 10) + '...' : 'undefined'}`);
 
       if (token) {
         try {
@@ -645,6 +650,7 @@ const api = new Hono<HonoContext>()
             const db = await getZeroDB(userId);
             const user = await db.findUser();
             c.set('sessionUser', user);
+            console.log(`[Auth Middleware] JWT verification successful for user: ${userId}`);
 
             TraceContext.completeSpan(traceId, tokenSpan.id, {
               success: true,
@@ -657,17 +663,89 @@ const api = new Hono<HonoContext>()
             });
           }
         } catch (error) {
-          TraceContext.completeSpan(traceId, tokenSpan.id, {
-            success: false,
-            reason: 'token_verification_failed',
-          }, error instanceof Error ? error.message : 'Unknown token error');
+          console.log(`[Auth Middleware] JWT verification failed, trying Redis cache...`);
+          // JWT verification failed - try to validate as IMAP session token from Redis
+          try {
+            const cacheClient = cache();
+            
+            // Try the bearer token format first (IMAP auth stores as bearer:${token})
+            const bearerKey = `bearer:${token}`;
+            console.log(`[Auth Middleware] Looking up Redis key: ${bearerKey}`);
+            let cachedSession = await cacheClient.get(bearerKey);
+            let isBearerToken = true;
+            
+            // If not found, try the legacy session format
+            if (!cachedSession) {
+              const sessionKey = `session:${token}`;
+              console.log(`[Auth Middleware] Bearer key not found, trying: ${sessionKey}`);
+              cachedSession = await cacheClient.get(sessionKey);
+              isBearerToken = false;
+            }
+
+            if (cachedSession) {
+              console.log(`[Auth Middleware] Found session in Redis (${isBearerToken ? 'bearer' : 'session'} format)`);
+              const sessionData = JSON.parse(cachedSession);
+              
+              // Handle bearer token format (userId, email, name)
+              if (isBearerToken && sessionData.userId) {
+                const user = {
+                  id: sessionData.userId,
+                  email: sessionData.email,
+                  name: sessionData.name || sessionData.email.split('@')[0],
+                  emailVerified: true,
+                  image: null,
+                  createdAt: new Date(),
+                  updatedAt: new Date(),
+                };
+                c.set('sessionUser', user);
+                console.log(`[Auth Middleware] Set sessionUser from bearer token: ${user.id}`);
+
+                TraceContext.completeSpan(traceId, tokenSpan.id, {
+                  success: true,
+                  userId: user.id,
+                  authMethod: 'imap_bearer_token',
+                });
+              } else if (sessionData.user) {
+                // Handle legacy session format
+                c.set('sessionUser', sessionData.user);
+                console.log(`[Auth Middleware] Set sessionUser from Redis: ${sessionData.user.id}`);
+
+                TraceContext.completeSpan(traceId, tokenSpan.id, {
+                  success: true,
+                  userId: sessionData.user.id,
+                  authMethod: 'imap_session_token',
+                });
+              } else {
+                console.log(`[Auth Middleware] Session data found but no user property`);
+                TraceContext.completeSpan(traceId, tokenSpan.id, {
+                  success: false,
+                  reason: 'invalid_session_data_format',
+                });
+              }
+            } else {
+              console.log(`[Auth Middleware] No session found in Redis for token`);
+              TraceContext.completeSpan(traceId, tokenSpan.id, {
+                success: false,
+                reason: 'token_not_in_redis',
+              }, error instanceof Error ? error.message : 'Unknown token error');
+            }
+          } catch (cacheError) {
+            console.error(`[Auth Middleware] Redis lookup error:`, cacheError);
+            TraceContext.completeSpan(traceId, tokenSpan.id, {
+              success: false,
+              reason: 'redis_lookup_failed',
+            }, error instanceof Error ? error.message : 'Unknown token error');
+          }
         }
       } else {
+        console.log(`[Auth Middleware] No token extracted from Authorization header`);
         TraceContext.completeSpan(traceId, tokenSpan.id, {
           success: false,
           reason: 'no_token_provided',
         });
       }
+    } else {
+      console.log(`[Auth Middleware] Skipping token verification: authHeader=${!!authHeader}, sessionUser=${!!session?.user}`);
     }
 
     // Complete auth span
@@ -706,6 +784,318 @@ const api = new Hono<HonoContext>()
   .route('/ai', aiRouter)
   .route('/autumn', autumnApi)
   .route('/public', publicRouter)
+  // Auto-login session creation endpoint for ruut_email integration
+  .post('/auth/create-session', async (c) => {
+    try {
+      const body = await c.req.json();
+      const { email, name } = body;
+
+      // Validate API key
+      const authHeader = c.req.header('authorization');
+      const bearerToken = authHeader?.replace('Bearer ', '');
+      if (bearerToken !== env.ZERO_API_KEY) {
+        return c.json({ error: 'Unauthorized' }, 401);
+      }
+
+      if (!email) {
+        return c.json({ error: 'Email is required' }, 400);
+      }
+
+      const { db } = createDb(env.DATABASE_URL);
+
+      // Find or create user
+      let zeroUser = await db.query.user.findFirst({
+        where: eq(user.email, email),
+      });
+
+      if (!zeroUser) {
+        // Create new user
+        const newUserId = crypto.randomUUID();
+        try {
+          await db.insert(user).values({
+            id: newUserId,
+            email,
+            name: name || email,
+            emailVerified: true,
+            image: null,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+            defaultConnectionId: null,
+            customPrompt: null,
+          });
+          zeroUser = await db.query.user.findFirst({
+            where: eq(user.id, newUserId),
+          });
+        } catch (err: any) {
+          // Handle duplicate key error - user already exists
+          if (err.code === '23505' && err.constraint === 'mail0_user_email_unique') {
+            console.log(`[CreateSession] User ${email} already exists, fetching existing user`);
+            zeroUser = await db.query.user.findFirst({
+              where: eq(user.email, email),
+            });
+          } else {
+            throw err;
+          }
+        }
+      }
+
+      if (!zeroUser) {
+        return c.json({ error: 'Failed to find or create user' }, 500);
+      }
+
+      // Create session directly in database
+      const sessionId = crypto.randomUUID();
+      const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+
+      // We need a proper JWT token for the session_token otherwise better-auth's jwt() plugin
+      // will reject it as invalid and cause a redirect loop on the frontend.
+      const auth = createAuth();
+      let sessionToken = crypto.randomUUID(); // Fallback if signJWT fails
+      try {
+        const jwtRes = await auth.api.signJWT({
+          headers: c.req.raw.headers,
+          body: {
+            payload: {
+              ...zeroUser,
+              sub: zeroUser.id
+            }
+          }
+        });
+        if (jwtRes && jwtRes.token) {
+          sessionToken = jwtRes.token;
+        }
+      } catch (err) {
+        console.error('[CreateSession] Failed to sign JWT via better-auth, using basic UUID', err);
+      }
+
+      await db.insert(session).values({
+        id: sessionId,
+        token: sessionToken,
+        userId: zeroUser.id,
+        expiresAt,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        ipAddress: c.req.header('x-forwarded-for') || null,
+        userAgent: c.req.header('user-agent') || null,
+      });
+
+      // Also write to Redis cache for Better Auth
+      const cacheClient = cache();
+      const cacheKey = `session:${sessionToken}`;
+      const sessionData = JSON.stringify({
+        user: {
+          id: zeroUser.id,
+          email: zeroUser.email,
+          name: zeroUser.name,
+          image: zeroUser.image,
+          emailVerified: zeroUser.emailVerified,
+        },
+        session: {
+          id: sessionId,
+          token: sessionToken,
+          userId: zeroUser.id,
+          expiresAt: expiresAt.toISOString(),
+          ipAddress: c.req.header('x-forwarded-for') || null,
+          userAgent: c.req.header('user-agent') || null,
+        },
+      });
+      await cacheClient.set(cacheKey, sessionData, 30 * 24 * 60 * 60); // 30 days
+      console.log(`[CreateSession] Session cached in Redis for ${email}`);
+
+      console.log(`[CreateSession] Session created for ${email}`);
+
+      return c.json({
+        token: sessionToken,
+        user: {
+          id: zeroUser.id,
+          email: zeroUser.email,
+        },
+      });
+    } catch (error) {
+      console.error('[CreateSession] Error:', error);
+      return c.json({
+        error: 'Internal server error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      }, 500);
+    }
+  })
+  // IMAP Login endpoint - validates IMAP credentials and creates session
+  .post('/auth/imap-login', async (c) => {
+    try {
+      const body = await c.req.json();
+      const { email, password, name, apiKey } = body;
+
+      // Validate API key for ruut_email integration
+      if (apiKey !== env.ZERO_API_KEY) {
+        return c.json({ error: 'Unauthorized' }, 401);
+      }
+
+      if (!email || !password) {
+        return c.json({ error: 'Email and password are required' }, 400);
+      }
+
+      const { db } = createDb(env.DATABASE_URL);
+      const cacheClient = cache();
+
+      // Find or create user
+      let zeroUser = await db.query.user.findFirst({
+        where: eq(user.email, email),
+      });
+
+      if (!zeroUser) {
+        // Create new user
+        const newUserId = crypto.randomUUID();
+        try {
+          await db.insert(user).values({
+            id: newUserId,
+            email,
+            name: name || email.split('@')[0],
+            emailVerified: true,
+            image: null,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+            defaultConnectionId: null,
+            customPrompt: null,
+          });
+          zeroUser = await db.query.user.findFirst({
+            where: eq(user.id, newUserId),
+          });
+        } catch (err: any) {
+          if (err.code === '23505' && err.constraint === 'mail0_user_email_unique') {
+            zeroUser = await db.query.user.findFirst({
+              where: eq(user.email, email),
+            });
+          } else {
+            throw err;
+          }
+        }
+      }
+
+      if (!zeroUser) {
+        return c.json({ error: 'Failed to find or create user' }, 500);
+      }
+
+      // Create IMAP connection if it doesn't exist
+      const existingConnection = await db.query.connection.findFirst({
+        where: (conn, { eq, and }) => and(
+          eq(conn.userId, zeroUser.id),
+          eq(conn.email, email),
+          eq(conn.providerId, 'imap')
+        ),
+      });
+
+      if (existingConnection) {
+        // Update credentials
+        await db.update(connection)
+          .set({
+            accessToken: Buffer.from(`${email}:${password}`).toString('base64'),
+            updatedAt: new Date(),
+          })
+          .where(eq(connection.id, existingConnection.id));
+      } else {
+        // Create new connection
+        const connectionId = crypto.randomUUID();
+        await db.insert(connection).values({
+          id: connectionId,
+          userId: zeroUser.id,
+          email,
+          name: name || email.split('@')[0],
+          picture: null,
+          accessToken: Buffer.from(`${email}:${password}`).toString('base64'),
+          refreshToken: null,
+          scope: 'imap',
+          providerId: 'imap',
+          expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        });
+
+        // Set as default if first connection
+        const userConnections = await db.query.connection.findMany({
+          where: eq(connection.userId, zeroUser.id),
+        });
+
+        if (userConnections.length === 1) {
+          await db.update(user)
+            .set({ defaultConnectionId: connectionId })
+            .where(eq(user.id, zeroUser.id));
+        }
+      }
+
+      // Create session
+      const sessionId = crypto.randomUUID();
+      const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+
+      // Generate a signed JWT session_token compatible with better-auth's jwt plugin
+      const auth = createAuth();
+      let sessionToken = crypto.randomUUID();
+      try {
+        const sessionObj = await auth.api.createSession({
+          headers: c.req.raw.headers,
+          body: {
+            userId: zeroUser.id,
+            userAgent: c.req.header('user-agent'),
+            ipAddress: c.req.header('x-forwarded-for')
+          }
+        });
+        if (sessionObj && sessionObj.token) {
+          sessionToken = sessionObj.token;
+        }
+      } catch (err) {
+        console.warn('⚠️  [IMAP-Login] Failed to sign JWT via better-auth (using basic UUID fallback):', 
+            err instanceof Error ? err.message : 'Unknown error');
+      }
+
+      await db.insert(session).values({
+        id: sessionId,
+        token: sessionToken,
+        userId: zeroUser.id,
+        expiresAt,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        ipAddress: c.req.header('x-forwarded-for') || null,
+        userAgent: c.req.header('user-agent') || null,
+      });
+
+      // Cache in Redis
+      const cacheKey = `session:${sessionToken}`;
+      const sessionData = JSON.stringify({
+        user: {
+          id: zeroUser.id,
+          email: zeroUser.email,
+          name: zeroUser.name,
+          image: zeroUser.image,
+          emailVerified: zeroUser.emailVerified,
+        },
+        session: {
+          id: sessionId,
+          token: sessionToken,
+          userId: zeroUser.id,
+          expiresAt: expiresAt.toISOString(),
+          ipAddress: c.req.header('x-forwarded-for') || null,
+          userAgent: c.req.header('user-agent') || null,
+        },
+      });
+      await cacheClient.set(cacheKey, sessionData, 30 * 24 * 60 * 60);
+
+      console.log(`[IMAP-Login] Session created for ${email}`);
+
+      return c.json({
+        token: sessionToken,
+        user: {
+          id: zeroUser.id,
+          email: zeroUser.email,
+          name: zeroUser.name,
+        },
+      });
+    } catch (error) {
+      console.error('[IMAP-Login] Error:', error);
+      return c.json({
+        error: 'Internal server error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      }, 500);
+    }
+  })
   .on(['GET', 'POST', 'OPTIONS'], '/auth/*', (c) => {
     return c.var.auth.handler(c.req.raw);
   })
@@ -714,6 +1104,7 @@ const api = new Hono<HonoContext>()
       endpoint: '/api/trpc',
       router: appRouter,
       createContext: (_, c) => {
+        console.log(`[TRPC Context] Creating context for ${c.req.method} ${c.req.url}, sessionUser: ${c.var['sessionUser']?.id || 'none'}`);
         return { c, sessionUser: c.var['sessionUser'], db: c.var['db'] };
       },
       allowMethodOverride: true,

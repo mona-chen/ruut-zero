@@ -1,3 +1,7 @@
-export function clientLoader() {
-  return Response.redirect(`${import.meta.env.VITE_PUBLIC_APP_URL}/mail/inbox`);
+import { getRedirectUrl } from '@/lib/navigation';
+import type { Route } from './+types/page';
+
+export function clientLoader({ request }: Route.ClientLoaderArgs) {
+  const url = new URL(request.url);
+  return Response.redirect(getRedirectUrl('/mail/inbox', url));
 }

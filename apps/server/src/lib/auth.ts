@@ -7,8 +7,13 @@ import {
   SuperSearchEmail,
   WelcomeEmail,
 } from './react-emails/email-sequences';
+import {
+  type Account,
+  betterAuth,
+  type BetterAuthOptions,
+  type BetterAuthPlugin,
+} from 'better-auth';
 import { createAuthMiddleware, phoneNumber, jwt, bearer, mcp } from 'better-auth/plugins';
-import { type Account, betterAuth, type BetterAuthOptions } from 'better-auth';
 import { getBrowserTimezone, isValidTimezone } from './timezones';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { getZeroDB, resetConnection } from './server-utils';
@@ -25,6 +30,8 @@ import { createDb } from '../db';
 import { Effect } from 'effect';
 import { env } from '../env';
 import { Dub } from 'dub';
+import { ImapFlow } from 'imapflow';
+import { z } from 'zod';
 
 const scheduleCampaign = (userInfo: { address: string; name: string }) =>
   Effect.gen(function* () {
@@ -159,31 +166,29 @@ const connectionHandlerHook = async (account: Account) => {
 
 export const createAuth = () => {
   const twilioClient = twilio();
-  const dub = new Dub();
+
+  const plugins: BetterAuthPlugin[] = [
+    mcp({
+      loginPage: env.VITE_PUBLIC_APP_URL + '/login',
+    }),
+    jwt(),
+    bearer(),
+    phoneNumber({
+      sendOTP: async ({ code, phoneNumber }) => {
+        await twilioClient.messages
+          .send(phoneNumber, `Your verification code is: ${code}, do not share it with anyone.`)
+          .catch((error: Error) => {
+            console.error('Failed to send OTP', error);
+            throw new APIError('INTERNAL_SERVER_ERROR', {
+              message: `Failed to send OTP, ${error.message}`,
+            });
+          });
+      },
+    }),
+  ];
 
   return betterAuth({
-    plugins: [
-      dubAnalytics({
-        dubClient: dub,
-      }),
-      mcp({
-        loginPage: env.VITE_PUBLIC_APP_URL + '/login',
-      }),
-      jwt(),
-      bearer(),
-      phoneNumber({
-        sendOTP: async ({ code, phoneNumber }) => {
-          await twilioClient.messages
-            .send(phoneNumber, `Your verification code is: ${code}, do not share it with anyone.`)
-            .catch((error) => {
-              console.error('Failed to send OTP', error);
-              throw new APIError('INTERNAL_SERVER_ERROR', {
-                message: `Failed to send OTP, ${error.message}`,
-              });
-            });
-        },
-      }),
-    ],
+    plugins,
     user: {
       deleteUser: {
         enabled: true,
@@ -328,7 +333,7 @@ export const createAuth = () => {
 
 const createAuthConfig = () => {
   const cache = redis();
-  const { db } = createDb(env.HYPERDRIVE.connectionString);
+  const { db } = createDb(env.DATABASE_URL);
   return {
     database: drizzleAdapter(db, { provider: 'pg' }),
     secondaryStorage: {
@@ -337,7 +342,7 @@ const createAuthConfig = () => {
         return typeof value === 'string' ? value : value ? JSON.stringify(value) : null;
       },
       set: async (key: string, value: string, ttl?: number) => {
-        if (ttl) await cache.set(key, value, { ex: ttl });
+        if (ttl) await cache.set(key, value, 'EX', ttl);
         else await cache.set(key, value);
       },
       delete: async (key: string) => {
@@ -349,9 +354,18 @@ const createAuthConfig = () => {
         disableIpTracking: true,
       },
       cookiePrefix: env.NODE_ENV === 'development' ? 'better-auth-dev' : 'better-auth',
-      crossSubDomainCookies: {
+      crossSubDomainCookies: env.NODE_ENV === 'production' ? {
         enabled: true,
         domain: env.COOKIE_DOMAIN,
+      } : {
+        enabled: false,
+        domain: '',
+      },
+      defaultCookieAttributes: {
+        secure: env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        httpOnly: true,
+        path: '/',
       },
     },
     baseURL: env.VITE_PUBLIC_BACKEND_URL,
@@ -361,6 +375,7 @@ const createAuthConfig = () => {
       'https://staging.0.email',
       'https://0.email',
       'http://localhost:3000',
+      'http://localhost:8787',
     ],
     session: {
       cookieCache: {

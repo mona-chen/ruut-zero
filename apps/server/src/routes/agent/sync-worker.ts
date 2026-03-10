@@ -1,18 +1,15 @@
 import { connection as connectionSchema } from '../../db/schema';
 import { connectionToDriver } from '../../lib/server-utils';
 import { withRetry } from '../../lib/gmail-rate-limit';
-import { DurableObject } from 'cloudflare:workers';
 import type { ParsedMessage } from '../../types';
-import type { ZeroEnv } from '../../env';
 import { Effect } from 'effect';
+import { redisService } from '../../services/redis';
 
-export class ThreadSyncWorker extends DurableObject<ZeroEnv> {
-  constructor(state: DurableObjectState, env: ZeroEnv) {
-    super(state, env);
-  }
+export class ThreadSyncWorker {
+  constructor() {}
 
   private getThreadKey(connectionId: string, threadId: string) {
-    return `${connectionId}/${threadId}.json`;
+    return `threads_bucket:${connectionId}/${threadId}.json`;
   }
 
   public async syncThread(
@@ -26,14 +23,9 @@ export class ThreadSyncWorker extends DurableObject<ZeroEnv> {
       withRetry(Effect.tryPromise(() => driver.get(threadId))),
     );
 
-    await this.env.THREADS_BUCKET.put(
+    await redisService.set(
       this.getThreadKey(connection.id, threadId),
       JSON.stringify(thread),
-      {
-        customMetadata: {
-          threadId,
-        },
-      },
     );
 
     return thread.latest;

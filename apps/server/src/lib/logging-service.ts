@@ -7,10 +7,17 @@ import type { ZeroEnv } from '../env';
 const sessionStats = new Map<string, LoggingState>();
 
 export class LoggingService {
-    private datadogService: DatadogService;
+    private datadogService: DatadogService | null = null;
 
     constructor(env: ZeroEnv) {
-        this.datadogService = new DatadogService(env);
+        try {
+            this.datadogService = new DatadogService(env);
+        } catch (error) {
+            // Datadog is optional - log warning but don't throw
+            console.warn('[LoggingService] Datadog unavailable (optional):', 
+                error instanceof Error ? error.message : 'Unknown error');
+            this.datadogService = null;
+        }
     }
 
     async logCall(callData: Omit<TRPCCallLog, 'id' | 'timestamp'>): Promise<void> {
@@ -28,7 +35,9 @@ export class LoggingService {
                 log
             );
         } catch (error) {
-            console.error('❌ Failed to log TRPC call to Datadog:', error);
+            // Non-critical: Datadog logging failure shouldn't break the app
+            console.warn('⚠️  Failed to log TRPC call to Datadog (non-critical):', 
+                error instanceof Error ? error.message : 'Unknown error');
         }
 
         // Update in-memory session stats

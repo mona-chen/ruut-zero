@@ -2,6 +2,7 @@ import { cleanEmailAddresses } from '../lib/email-utils';
 import { trpcClient } from '@/providers/query-provider';
 import type { Route } from './+types/mailto-handler';
 import { authProxy } from '@/lib/auth-proxy';
+import { getRedirectUrl } from '@/lib/navigation';
 
 // Function to parse mailto URLs
 async function parseMailtoUrl(mailtoUrl: string) {
@@ -247,38 +248,46 @@ async function createDraftFromMailto(mailtoData: {
 }
 
 export async function clientLoader({ request }: Route.ClientLoaderArgs) {
-  const session = await authProxy.api.getSession({ headers: request.headers });
-  if (!session) return Response.redirect(`${import.meta.env.VITE_PUBLIC_APP_URL}/login`);
-
   const url = new URL(request.url);
+  const isEmbedMode = url.searchParams.get('embed') === 'true';
+
+  // In embed mode, bypass Better Auth completely
+  if (!isEmbedMode) {
+    const session = await authProxy.api.getSession({ headers: request.headers });
+    if (!session) return Response.redirect(`${import.meta.env.VITE_PUBLIC_APP_URL}/login`);
+  }
 
   // Get the mailto parameter from the URL
   const mailto = url.searchParams.get('mailto');
 
-  if (!mailto) return Response.redirect(`${import.meta.env.VITE_PUBLIC_APP_URL}/mail/compose`);
+  if (!mailto) {
+    return Response.redirect(getRedirectUrl('/mail/compose', url));
+  }
 
   // Parse the mailto URL
   const mailtoData = await parseMailtoUrl(mailto);
 
   // If parsing failed, redirect to empty compose
-  if (!mailtoData) return Response.redirect(`${import.meta.env.VITE_PUBLIC_APP_URL}/mail/compose`);
+  if (!mailtoData) {
+    return Response.redirect(getRedirectUrl('/mail/compose', url));
+  }
 
   // Create a draft from the mailto data
   const draftId = await createDraftFromMailto(mailtoData);
 
   // If draft creation failed, redirect to empty compose with the parsed data as a fallback
   if (!draftId) {
-    const fallbackUrl = new URL(`${import.meta.env.VITE_PUBLIC_APP_URL}/mail/compose`);
-    if (mailtoData.to) fallbackUrl.searchParams.append('to', mailtoData.to);
-    if (mailtoData.subject) fallbackUrl.searchParams.append('subject', mailtoData.subject);
-    if (mailtoData.body) fallbackUrl.searchParams.append('body', mailtoData.body);
-    if (mailtoData.cc) fallbackUrl.searchParams.append('cc', mailtoData.cc);
-    if (mailtoData.bcc) fallbackUrl.searchParams.append('bcc', mailtoData.bcc);
-    return Response.redirect(fallbackUrl.toString());
+    const additionalParams: Record<string, string> = {};
+    if (mailtoData.to) additionalParams.to = mailtoData.to;
+    if (mailtoData.subject) additionalParams.subject = mailtoData.subject;
+    if (mailtoData.body) additionalParams.body = mailtoData.body;
+    if (mailtoData.cc) additionalParams.cc = mailtoData.cc;
+    if (mailtoData.bcc) additionalParams.bcc = mailtoData.bcc;
+    return Response.redirect(getRedirectUrl('/mail/compose', url, additionalParams));
   }
 
   // Redirect to compose with the draft ID
   return Response.redirect(
-    `${import.meta.env.VITE_PUBLIC_APP_URL}/mail/compose?draftId=${draftId}`,
+    getRedirectUrl('/mail/compose', url, { draftId }),
   );
 }

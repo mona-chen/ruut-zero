@@ -1,3 +1,4 @@
+import { getTrustedOrigins, getPostMessageTargetOrigin } from '@/lib/embed-config';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import type { EnvVarInfo } from '@zero/server/auth-providers';
@@ -71,6 +72,59 @@ function LoginClientContent({ providers, isProd }: LoginClientProps) {
   const navigate = useNavigate();
   const [expandedProviders, setExpandedProviders] = useState<Record<string, boolean>>({});
   const [error, _] = useQueryState('error');
+
+  // Listen for postMessage authentication from parent window (ruut_email iframe)
+  useEffect(() => {
+    // Only run in browser
+    if (typeof window === 'undefined') return;
+
+    // Check if we already have a bearer token in sessionStorage
+    const existingToken = sessionStorage.getItem('zero-mail-bearer-token');
+    if (existingToken) {
+      window.location.href = '/mail/inbox';
+      return;
+    }
+
+    const handleMessage = (event: MessageEvent) => {
+      // Security: Only accept messages from trusted origins
+      const trustedOrigins = getTrustedOrigins();
+
+      if (!trustedOrigins.includes(event.origin)) {
+        return;
+      }
+
+      const { type, payload } = event.data;
+
+      if (type === 'AUTH_TOKEN' && payload?.token) {
+        // Store bearer token in sessionStorage for the auth client to use
+        sessionStorage.setItem('zero-mail-bearer-token', payload.token);
+
+        // Also store user info for immediate UI display
+        sessionStorage.setItem(
+          'zero-mail-user',
+          JSON.stringify({
+            id: payload.user?.id,
+            email: payload.user?.email,
+            name: payload.user?.name || payload.user?.email,
+            image: null,
+            emailVerified: true,
+          }),
+        );
+
+        // Navigate to inbox - the auth client will use the bearer token
+        window.location.href = '/mail/inbox';
+      }
+    };
+
+    window.addEventListener('message', handleMessage);
+
+    // Notify parent that we're ready to receive auth
+    if (window.parent !== window) {
+      window.parent.postMessage({ type: 'ZERO_MAIL_READY' }, getPostMessageTargetOrigin());
+    }
+
+    return () => window.removeEventListener('message', handleMessage);
+  }, []);
 
   useEffect(() => {
     const missing = providers.find((p) => p.required && !p.enabled);
@@ -303,7 +357,9 @@ function LoginClientContent({ providers, isProd }: LoginClientProps) {
           )}
         </div>
       </div>
-      <a href={'/'} className='text-white hover:text-gray-200'>Return home</a>
+      <a href={'/'} className="text-white hover:text-gray-200">
+        Return home
+      </a>
 
       <footer className="w-full px-6 py-4">
         <div className="mx-auto flex max-w-6xl items-center justify-center gap-6">

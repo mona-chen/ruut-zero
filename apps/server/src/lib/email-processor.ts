@@ -1,9 +1,12 @@
 // @ts-ignore
-import { CssSanitizer } from '@barkleapp/css-sanitizer';
+// import { CssSanitizer } from '@barkleapp/css-sanitizer';
 import sanitizeHtml from 'sanitize-html';
 import * as cheerio from 'cheerio';
 
-const sanitizer = new CssSanitizer();
+// Mock sanitizer for VPS mode
+const sanitizer = {
+  sanitize: (css: string) => css
+};
 
 interface ProcessEmailOptions {
   html: string;

@@ -1,8 +1,11 @@
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
-import { db } from '../../db';
+import { db, getDb } from '../../db';
 import { env } from '../../env';
 import logger from '../../lib/logger';
+
+// Initialize database singleton
+getDb();
 
 const router = Router();
 

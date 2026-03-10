@@ -83,6 +83,14 @@ const getQueryClient = (connectionId: string | null) => {
 
 const getUrl = () => import.meta.env.VITE_PUBLIC_BACKEND_URL + '/api/trpc';
 
+// Get bearer token from sessionStorage for auto-login
+const getBearerToken = () => {
+  if (typeof window === 'undefined') return null;
+  const token = sessionStorage.getItem('zero-mail-bearer-token');
+  console.log('[TRPC Client] Getting bearer token:', token ? 'found' : 'not found');
+  return token;
+};
+
 export const { TRPCProvider, useTRPC, useTRPCClient } = createTRPCContext<AppRouter>();
 
 export const trpcClient = createTRPCClient<AppRouter>({
@@ -93,16 +101,25 @@ export const trpcClient = createTRPCClient<AppRouter>({
       url: getUrl(),
       methodOverride: 'POST',
       maxItems: 1,
-      fetch: (url, options) =>
-        fetch(url, { ...options, credentials: 'include' }).then((res) => {
-          const currentPath = new URL(window.location.href).pathname;
-          const redirectPath = res.headers.get('X-Zero-Redirect');
-          if (!!redirectPath && redirectPath !== currentPath) {
-            window.location.href = redirectPath;
-            res.headers.delete('X-Zero-Redirect');
-          }
-          return res;
-        }),
+      headers: () => {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+        };
+
+        // Add bearer token from sessionStorage if available
+        const bearerToken = getBearerToken();
+        console.log('[TRPC Client] Bearer token check result:', bearerToken ? `Found (length: ${bearerToken.length})` : 'Not found');
+        
+        if (bearerToken) {
+          headers['Authorization'] = `Bearer ${bearerToken}`;
+          console.log('[TRPC Client] Added Authorization header:', headers['Authorization'].substring(0, 50) + '...');
+        } else {
+          console.log('[TRPC Client] No bearer token found, Authorization header will not be sent');
+          console.log('[TRPC Client] Current sessionStorage keys:', Object.keys(sessionStorage));
+        }
+
+        return headers;
+      },
     }),
   ],
 });

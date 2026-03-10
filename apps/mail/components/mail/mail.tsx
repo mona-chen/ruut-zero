@@ -29,6 +29,8 @@ import AIToggleButton from '../ai-toggle-button';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { Button } from '@/components/ui/button';
 import { useSession } from '@/lib/auth-client';
+import { useImapAuth } from '@/lib/imap-auth';
+import { isEmbedMode } from '@/lib/navigation';
 import { m } from '@/paraglide/messages';
 import { isMac } from '@/lib/platform';
 import { useQueryState } from 'nuqs';
@@ -320,6 +322,7 @@ export function MailLayout() {
   const isMobile = useIsMobile();
   const navigate = useNavigate();
   const { data: session, isPending } = useSession();
+  const imapAuth = useImapAuth();
   const prevFolderRef = useRef(folder);
   const { enableScope, disableScope } = useHotkeysContext();
   const { data: activeConnection } = useActiveConnection();
@@ -334,10 +337,14 @@ export function MailLayout() {
   }, [folder, mail.bulkSelected.length, clearBulkSelection]);
 
   useEffect(() => {
-    if (!session?.user && !isPending) {
-      navigate('/login');
+    // Check if authenticated via either Better Auth or IMAP (embed mode)
+    const isAuthenticated = session?.user || imapAuth.isAuthenticated;
+    const isLoading = isPending || imapAuth.isLoading;
+    
+    if (!isAuthenticated && !isLoading) {
+      navigate(isEmbedMode() ? '/login?embed=true' : '/login');
     }
-  }, [session?.user, isPending]);
+  }, [session?.user, isPending, imapAuth.isAuthenticated, imapAuth.isLoading]);
 
   const [{ isFetching, refetch: refetchThreads }] = useThreads();
   const isDesktop = useMediaQuery('(min-width: 768px)');

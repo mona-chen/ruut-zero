@@ -2,9 +2,13 @@ import { Router, Request, Response } from 'express';
 import axios from 'axios';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
-import { db } from '../db';
+import { db, getDb } from '../db';
 import { env } from '../env';
 import logger from '../lib/logger';
+import { syncUserMailboxes } from '../lib/connection-sync';
+
+// Initialize database singleton
+getDb();
 
 const router = Router();
 
@@ -138,16 +142,26 @@ router.get('/', async (req: Request, res: Response) => {
         userAgent: req.headers['user-agent'] || null,
       });
 
-    // Get user's IMAP connections from ruut_email
-    // These would be synced separately via the /zero/connect endpoint
+    // Sync mailboxes from ruut_email to Zero Mail connections
+    try {
+      await syncUserMailboxes(zeroUserId, ruutUser.id);
+    } catch (syncError) {
+      logger.error('[RuutAuth] Failed to sync mailboxes:', syncError);
+      // Continue with login even if sync fails
+    }
+
+    // Get user's mailcow/imap connections
     const connections = await db.query.connection.findMany({
-      where: (connections, { eq, and }) => and(
+      where: (connections, { eq, and, or }) => and(
         eq(connections.userId, zeroUserId),
-        eq(connections.providerId, 'imap')
+        or(
+          eq(connections.providerId, 'mailcow'),
+          eq(connections.providerId, 'imap')
+        )
       ),
     });
 
-    // If no IMAP connections exist yet, redirect to connection setup
+    // If no connections exist yet, redirect to connection setup
     if (connections.length === 0) {
       // Store auth info in cookie/temp storage
       res.cookie('zero_auth_pending', sessionToken, {

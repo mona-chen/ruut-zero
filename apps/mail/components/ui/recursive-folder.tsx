@@ -5,7 +5,7 @@ import { useSidebar } from '../context/sidebar-context';
 import useSearchLabels from '@/hooks/use-labels-search';
 import { Folder } from '../magicui/file-tree';
 import { useNavigate } from 'react-router';
-
+import { isEmbedMode } from '@/lib/navigation';
 import { useCallback } from 'react';
 import * as React from 'react';
 
@@ -46,7 +46,7 @@ export const RecursiveFolder = ({
       const labelToUse = label;
 
       if (activeAccount.providerId === 'microsoft') {
-        navigate(`/mail/${id}`);
+        navigate(isEmbedMode() ? `/mail/${id}?embed=true` : `/mail/${id}`);
       } else {
         handleFilterByLabel(labelToUse);
       }

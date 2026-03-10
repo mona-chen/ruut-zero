@@ -59,19 +59,36 @@ const Thread = memo(
     const { folder } = useParams<{ folder: string }>();
     const [, threads] = useThreads();
     const [threadId] = useQueryState('threadId');
-    const { data: getThreadData, isGroupThread, latestDraft } = useThread(message.id);
+    const { data: getThreadData, isGroupThread, latestDraft } = useThread(message.id) ?? { data: null, isGroupThread: false, latestDraft: undefined };
     const [id, setThreadId] = useQueryState('threadId');
     const [focusedIndex, setFocusedIndex] = useAtom(focusedIndexAtom);
 
     const { latestMessage, idToUse, cleanName } = useMemo(() => {
-      const latestMessage = getThreadData?.latest;
-      const idToUse = latestMessage?.threadId ?? latestMessage?.id;
+      // Try to use detailed thread data first, fall back to list data
+      const latestMessage = getThreadData?.latest ?? {
+        id: message.id,
+        threadId: message.id,
+        title: (message as any).subject || '',
+        subject: (message as any).subject || '',
+        sender: (message as any).sender || { name: '', email: '' },
+        receivedOn: (message as any).receivedOn || new Date().toISOString(),
+        unread: (message as any).unread ?? false,
+        tags: [] as { id: string; name: string; type: string }[],
+        body: '',
+        to: [] as { email: string; name?: string }[],
+        cc: null,
+        bcc: null,
+        tls: false,
+        processedHtml: '',
+        blobUrl: '',
+      };
+      const idToUse = latestMessage?.threadId ?? latestMessage?.id ?? message.id;
       const cleanName = latestMessage?.sender?.name
         ? latestMessage.sender.name.trim().replace(/^['"]|['"]$/g, '')
         : '';
 
       return { latestMessage, idToUse, cleanName };
-    }, [getThreadData?.latest]);
+    }, [getThreadData?.latest, message]);
 
     const optimisticState = useOptimisticThreadState(idToUse ?? '');
 
@@ -214,18 +231,18 @@ const Thread = memo(
     }, [latestDraft]);
 
     const content = useMemo(() => {
-      if (!latestMessage || !getThreadData) return null;
+      if (!latestMessage) return null;
 
       return (
         <div
           className={cn('select-none border-b md:my-1 md:border-none')}
           onClick={onClick ? onClick(latestMessage) : undefined}
-          //   onMouseEnter={() => {
-          //     window.dispatchEvent(new CustomEvent('emailHover', { detail: { id: idToUse } }));
-          //   }}
-          //   onMouseLeave={() => {
-          //     window.dispatchEvent(new CustomEvent('emailHover', { detail: { id: null } }));
-          //   }}
+        //   onMouseEnter={() => {
+        //     window.dispatchEvent(new CustomEvent('emailHover', { detail: { id: idToUse } }));
+        //   }}
+        //   onMouseLeave={() => {
+        //     window.dispatchEvent(new CustomEvent('emailHover', { detail: { id: null } }));
+        //   }}
         >
           <div
             data-thread-id={idToUse}
@@ -233,7 +250,7 @@ const Thread = memo(
             className={cn(
               'hover:bg-offsetLight dark:hover:bg-primary/5 group relative mx-1 flex cursor-pointer flex-col items-start rounded-lg py-2 text-left text-sm hover:opacity-100',
               (isMailSelected || isMailBulkSelected || isKeyboardFocused) &&
-                'border-border bg-primary/5 opacity-100',
+              'border-border bg-primary/5 opacity-100',
               isKeyboardFocused && 'ring-primary/50',
               'relative',
               'group',
@@ -433,15 +450,15 @@ const Thread = memo(
                           </span>
                         ) : null} */}
                       </span>
-                      {getThreadData.totalReplies > 1 ? (
+                      {(getThreadData?.totalReplies || 0) > 1 ? (
                         <Tooltip>
                           <TooltipTrigger asChild>
                             <span className="rounded-md text-xs opacity-70">
-                              [{getThreadData.totalReplies}]
+                              [{getThreadData?.totalReplies}]
                             </span>
                           </TooltipTrigger>
                           <TooltipContent className="p-1 text-xs">
-                            {m['common.mail.replies']({ count: getThreadData.totalReplies })}
+                            {m['common.mail.replies']({ count: getThreadData?.totalReplies || 0 })}
                           </TooltipContent>
                         </Tooltip>
                       ) : null}
@@ -539,18 +556,16 @@ const Thread = memo(
       emailContent,
     ]);
 
-    return latestMessage ? (
-      !optimisticState.shouldHide && idToUse ? (
-        <ThreadContextMenu
-          threadId={idToUse}
-          isInbox={isFolderInbox}
-          isSpam={isFolderSpam}
-          isSent={isFolderSent}
-          isBin={isFolderBin}
-        >
-          {content}
-        </ThreadContextMenu>
-      ) : null
+    return !optimisticState.shouldHide && idToUse ? (
+      <ThreadContextMenu
+        threadId={idToUse}
+        isInbox={isFolderInbox}
+        isSpam={isFolderSpam}
+        isSent={isFolderSent}
+        isBin={isFolderBin}
+      >
+        {content}
+      </ThreadContextMenu>
     ) : null;
   },
   (prev, next) => {
@@ -728,6 +743,8 @@ export const MailList = memo(
 
     const [{ refetch, isLoading, isFetching, isFetchingNextPage, hasNextPage }, items, , loadMore] =
       useThreads();
+
+    console.log(items, 'items in maail')
     const trpc = useTRPC();
     const isFetchingMail = useIsFetching({ queryKey: trpc.mail.get.queryKey() }) > 0;
     const itemsRef = useRef(items);
@@ -1016,7 +1033,11 @@ export const MailList = memo(
       </>
     );
   },
-  () => true,
+  (prevProps, nextProps) => {
+    // Since MailList doesn't receive props and uses internal hooks,
+    // we should allow re-renders to happen naturally
+    return false;
+  },
 );
 
 export const MailLabels = memo(

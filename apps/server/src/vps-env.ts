@@ -19,8 +19,9 @@ export interface VPSEnv extends Omit<ZeroEnv,
   // Ruut Integration
   RUUT_PROFILE_API: string;
   RUUT_EMAIL_API_URL: string;
+  RUUT_EMAIL_API_KEY: string;
   ZERO_API_KEY: string;
-  
+
   // IMAP Configuration
   IMAP_HOST: string;
   IMAP_PORT: string;
@@ -38,7 +39,8 @@ export interface VPSEnv extends Omit<ZeroEnv,
 export const vpsEnv: VPSEnv = {
   // Ruut Integration
   RUUT_PROFILE_API: process.env.RUUT_PROFILE_API || 'https://app.ruut.chat/api/v1/profile',
-  RUUT_EMAIL_API_URL: process.env.RUUT_EMAIL_API_URL || 'https://api.ruut.chat',
+  RUUT_EMAIL_API_URL: process.env.RUUT_EMAIL_API_URL || '',
+  RUUT_EMAIL_API_KEY: process.env.RUUT_EMAIL_API_KEY || '',
   ZERO_API_KEY: process.env.ZERO_API_KEY || '',
   
   // IMAP Configuration
@@ -48,7 +50,7 @@ export const vpsEnv: VPSEnv = {
   SMTP_HOST: process.env.SMTP_HOST || 'mail.ruut.chat',
   SMTP_PORT: process.env.SMTP_PORT || '587',
   SMTP_SECURE: process.env.SMTP_SECURE || 'false',
-  
+
   // Server
   PORT: process.env.PORT || '8787',
   NODE_ENV: (process.env.NODE_ENV as any) || 'development',
@@ -76,6 +78,7 @@ export const vpsEnv: VPSEnv = {
   VITE_PUBLIC_BACKEND_URL: process.env.VITE_PUBLIC_BACKEND_URL || 'http://localhost:8787',
   REDIS_URL: process.env.REDIS_URL || '',
   REDIS_TOKEN: process.env.REDIS_TOKEN || '',
+  USE_DIRECT_REDIS: process.env.USE_DIRECT_REDIS as 'true' | 'false' || 'false',
   OPENAI_API_KEY: process.env.OPENAI_API_KEY || '',
   BRAIN_URL: process.env.BRAIN_URL || '',
   COMPOSIO_API_KEY: process.env.COMPOSIO_API_KEY || '',

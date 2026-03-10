@@ -9,6 +9,7 @@ import { MessageSquare, OldPhone } from '../icons/icons';
 import { useSidebar } from '../context/sidebar-context';
 import { useTRPC } from '@/providers/query-provider';
 import { type NavItem } from '@/config/navigation';
+import { isEmbedMode } from '@/lib/navigation';
 import type { Label as LabelType } from '@/types';
 import { Link, useLocation } from 'react-router';
 import { m } from '../../paraglide/messages.js';
@@ -100,14 +101,22 @@ export function NavMain({ items }: NavMainProps) {
 
   const getHref = useCallback(
     (item: NavItemProps) => {
-      // Get the current 'from' parameter
+      // Get the current 'from' parameter and check for embed mode
       const currentFrom = searchParams.get('from');
+      const isEmbed = isEmbedMode();
+
+      // Helper to append embed param to URL
+      const appendEmbed = (url: string) => {
+        if (!isEmbed) return url;
+        const separator = url.includes('?') ? '&' : '?';
+        return `${url}${separator}embed=true`;
+      };
 
       // Handle settings navigation
       if (item.isSettingsButton) {
         // Include current path with category query parameter if present
         const currentPath = pathname;
-        return `${item.url}?from=${encodeURIComponent(currentPath)}`;
+        return appendEmbed(`${item.url}?from=${encodeURIComponent(currentPath)}`);
       }
 
       // Handle back button with redirect protection
@@ -115,11 +124,11 @@ export function NavMain({ items }: NavMainProps) {
         if (currentFrom) {
           const decodedFrom = decodeURIComponent(currentFrom);
           if (isValidInternalUrl(decodedFrom)) {
-            return decodedFrom;
+            return appendEmbed(decodedFrom);
           }
         }
         // Fall back to safe default if URL is missing or invalid
-        return '/mail';
+        return appendEmbed('/mail');
       }
 
       // Handle settings pages navigation
@@ -127,13 +136,13 @@ export function NavMain({ items }: NavMainProps) {
         // Validate and sanitize the 'from' parameter to prevent open redirects
         const decodedFrom = decodeURIComponent(currentFrom);
         if (isValidInternalUrl(decodedFrom)) {
-          return `${item.url}?from=${encodeURIComponent(currentFrom)}`;
+          return appendEmbed(`${item.url}?from=${encodeURIComponent(currentFrom)}`);
         }
         // Fall back to safe default if URL validation fails
-        return `${item.url}?from=/mail`;
+        return appendEmbed(`${item.url}?from=/mail`);
       }
 
-      return item.url;
+      return appendEmbed(item.url);
     },
     [pathname, searchParams, isValidInternalUrl],
   );

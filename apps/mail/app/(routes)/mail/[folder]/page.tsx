@@ -3,19 +3,35 @@ import { useLoaderData, useNavigate } from 'react-router';
 import { MailLayout } from '@/components/mail/mail';
 import { useLabels } from '@/hooks/use-labels';
 import { authProxy } from '@/lib/auth-proxy';
+import { getRedirectUrl, isEmbedMode } from '@/lib/navigation';
 import { useEffect, useState } from 'react';
 import type { Route } from './+types/page';
 
 const ALLOWED_FOLDERS = new Set(['inbox', 'draft', 'sent', 'spam', 'bin', 'archive', 'snoozed']);
 
 export async function clientLoader({ params, request }: Route.ClientLoaderArgs) {
-  if (!params.folder) return Response.redirect(`${import.meta.env.VITE_PUBLIC_APP_URL}/mail/inbox`);
+  const url = new URL(request.url);
+  const isEmbed = url.searchParams.get('embed') === 'true';
+  
+  if (!params.folder) {
+    return Response.redirect(getRedirectUrl('/mail/inbox', url));
+  }
 
+  // In embed mode, bypass Better Auth completely - auth is handled via postMessage
+  if (isEmbed) {
+    return {
+      folder: params.folder,
+      isEmbedMode: true,
+    };
+  }
+
+  // Only check Better Auth session for non-embed mode
   const session = await authProxy.api.getSession({ headers: request.headers });
   if (!session) return Response.redirect(`${import.meta.env.VITE_PUBLIC_APP_URL}/login`);
 
   return {
     folder: params.folder,
+    isEmbedMode: false,
   };
 }
 
@@ -52,7 +68,7 @@ export default function MailPage() {
 
       if (!labelExists) {
         const timer = setTimeout(() => {
-          navigate('/mail/inbox');
+          navigate(isEmbedMode() ? '/mail/inbox?embed=true' : '/mail/inbox');
         }, 2000);
         return () => clearTimeout(timer);
       }
